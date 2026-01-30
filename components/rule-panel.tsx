@@ -11,6 +11,7 @@ interface RulePanelProps {
   rules: any[]
   onRulesChange: (rules: any[]) => void
   onAddRule?: (rule: any) => void
+  imageIndex: number
   syncRulesToAll?: boolean
   onSyncRulesToAllChange?: (checked: boolean) => void
   originalImage: string | null
@@ -20,16 +21,14 @@ interface RulePanelProps {
   onPickColorMode: (isActive: boolean, target: 1 | 2 | null) => void
   setIsPickingColor: (isActive: boolean) => void
   setColorTarget: (target: 1 | 2 | null) => void
-  onSwapDraftChange?: (draft: any | null) => void
-  isLargeImage?: boolean
-  disableLivePreview?: boolean
-  onDisableLivePreviewChange?: (disabled: boolean) => void
+  onSwapDraftChange?: (imageIndex: number, draft: any | null) => void
 }
 
 export function RulePanel({
   rules,
   onRulesChange,
   onAddRule,
+  imageIndex,
   syncRulesToAll,
   onSyncRulesToAllChange,
   originalImage,
@@ -40,9 +39,6 @@ export function RulePanel({
   setIsPickingColor,
   setColorTarget,
   onSwapDraftChange,
-  isLargeImage,
-  disableLivePreview,
-  onDisableLivePreviewChange,
 }: RulePanelProps) {
   const [isEditorOpen, setIsEditorOpen] = useState(true)
 
@@ -88,7 +84,7 @@ export function RulePanel({
               onClick={() => {
                 const next = !isEditorOpen
                 setIsEditorOpen(next)
-                if (!next) onSwapDraftChange?.(null)
+                if (!next) onSwapDraftChange?.(imageIndex, null)
               }}
               className="w-full"
               variant={isEditorOpen ? "secondary" : "outline"}
@@ -107,11 +103,9 @@ export function RulePanel({
                   isPickingColor={isPickingColor}
                   colorTarget={colorTarget}
                   onSwapDraftChange={isEditorOpen ? onSwapDraftChange : undefined}
+                  imageIndex={imageIndex}
                   syncRulesToAll={syncRulesToAll}
                   onSyncRulesToAllChange={onSyncRulesToAllChange}
-                  isLargeImage={isLargeImage}
-                  disableLivePreview={disableLivePreview}
-                  onDisableLivePreviewChange={onDisableLivePreviewChange}
                 />
               </div>
             )}

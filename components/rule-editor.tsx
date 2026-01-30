@@ -8,16 +8,6 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Pipette, Lock, ArrowRightLeft } from "lucide-react"
 import { toast } from "sonner"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 
 interface RuleEditorProps {
   onAdd: (rule: any) => void
@@ -25,12 +15,10 @@ interface RuleEditorProps {
   onPickColorMode: (isActive: boolean, colorTarget: 1 | 2 | null) => void
   isPickingColor?: boolean
   colorTarget?: 1 | 2 | null
-  onSwapDraftChange?: (draft: any | null) => void
+  onSwapDraftChange?: (imageIndex: number, draft: any | null) => void
+  imageIndex: number
   syncRulesToAll?: boolean
   onSyncRulesToAllChange?: (checked: boolean) => void
-  isLargeImage?: boolean
-  disableLivePreview?: boolean
-  onDisableLivePreviewChange?: (disabled: boolean) => void
 }
 
 export function RuleEditor({
@@ -40,11 +28,9 @@ export function RuleEditor({
   isPickingColor,
   colorTarget,
   onSwapDraftChange,
+  imageIndex,
   syncRulesToAll,
   onSyncRulesToAllChange,
-  isLargeImage,
-  disableLivePreview,
-  onDisableLivePreviewChange,
 }: RuleEditorProps) {
   const [ruleType, setRuleType] = useState<"lock" | "swap">("lock")
   const [color1, setColor1] = useState("#000000")
@@ -52,26 +38,40 @@ export function RuleEditor({
   // 互换模式参数（百分比进度条）
   const [tolerancePct, setTolerancePct] = useState<number[]>([20])
   const [softnessPct, setSoftnessPct] = useState<number[]>([15])
-  const [openLargeImgDialog, setOpenLargeImgDialog] = useState(false)
+
+  const emitDraft = (
+    nextTolerance: number[],
+    nextSoftness: number[],
+    nextColor1 = color1,
+    nextColor2 = color2,
+    nextRuleType = ruleType,
+  ) => {
+    if (nextRuleType !== "swap") {
+      onSwapDraftChange?.(imageIndex, null)
+      return
+    }
+    const tolerance = (nextTolerance[0] / 100) * 0.6
+    const softness = (nextSoftness[0] / 100) * 0.3
+    onSwapDraftChange?.(imageIndex, {
+      type: "swap",
+      color1: nextColor1,
+      color2: nextColor2,
+      tolerance,
+      softness,
+      __draft: true,
+    })
+  }
 
   // 实时预览：把互换规则作为“草稿规则”上报给父层
   useEffect(() => {
-    if (ruleType !== "swap" || disableLivePreview) {
-      onSwapDraftChange?.(null)
+    if (ruleType !== "swap") {
+      onSwapDraftChange?.(imageIndex, null)
       return
     }
     const tolerance = (tolerancePct[0] / 100) * 0.6
     const softness = (softnessPct[0] / 100) * 0.3
-    onSwapDraftChange?.({ type: "swap", color1, color2, tolerance, softness, __draft: true })
-  }, [ruleType, color1, color2, tolerancePct, softnessPct, onSwapDraftChange])
-
-  // 当选择“改变颜色/交换颜色”且图片过大时，提示关闭实时预览
-  useEffect(() => {
-    if (ruleType !== "swap") return
-    if (!isLargeImage) return
-    if (disableLivePreview) return
-    setOpenLargeImgDialog(true)
-  }, [ruleType, isLargeImage, disableLivePreview])
+    onSwapDraftChange?.(imageIndex, { type: "swap", color1, color2, tolerance, softness, __draft: true })
+  }, [ruleType, color1, color2, tolerancePct, softnessPct, onSwapDraftChange, imageIndex])
 
   const handlePickColor1 = () => {
     const newState = colorTarget !== 1
@@ -114,30 +114,14 @@ export function RuleEditor({
 
   return (
     <div className="space-y-4">
-      <AlertDialog open={openLargeImgDialog} onOpenChange={setOpenLargeImgDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>当前图片大于 10MB</AlertDialogTitle>
-            <AlertDialogDescription>
-              出于性能考虑，不再实时渲染预览，只在“添加规则”后渲染一次。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                onDisableLivePreviewChange?.(true)
-                setOpenLargeImgDialog(false)
-                onSwapDraftChange?.(null)
-              }}
-            >
-              确定
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <RadioGroup value={ruleType} onValueChange={(value) => setRuleType(value as "lock" | "swap")}>
+      <RadioGroup
+        value={ruleType}
+        onValueChange={(value) => {
+          const nextType = value as "lock" | "swap"
+          setRuleType(nextType)
+          emitDraft(tolerancePct, softnessPct, color1, color2, nextType)
+        }}
+      >
         <div className="flex items-center space-x-2">
           <RadioGroupItem value="lock" id="lock" />
           <Label htmlFor="lock" className="flex items-center gap-2 cursor-pointer">
@@ -170,7 +154,11 @@ export function RuleEditor({
             <input
               type="color"
               value={color1}
-              onChange={(e) => setColor1(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value
+                setColor1(next)
+                emitDraft(tolerancePct, softnessPct, next, color2)
+              }}
               className="h-10 w-20 rounded border border-border cursor-pointer"
             />
             <Button
@@ -193,7 +181,11 @@ export function RuleEditor({
               <input
                 type="color"
                 value={color2}
-                onChange={(e) => setColor2(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value
+                setColor2(next)
+                emitDraft(tolerancePct, softnessPct, color1, next)
+              }}
                 className="h-10 w-20 rounded border border-border cursor-pointer"
               />
               <Button
@@ -218,7 +210,16 @@ export function RuleEditor({
                 <Label className="text-xs">识别容差</Label>
                 <span className="text-xs font-mono text-muted-foreground">{tolerancePct[0]}%</span>
               </div>
-              <Slider value={tolerancePct} onValueChange={setTolerancePct} min={0} max={100} step={1} />
+              <Slider
+                value={tolerancePct}
+                onValueChange={(next) => {
+                  setTolerancePct(next)
+                  emitDraft(next, softnessPct)
+                }}
+                min={0}
+                max={100}
+                step={1}
+              />
               <p className="text-[11px] text-muted-foreground">容差越大，越容易把“相近色”也识别为目标色。</p>
             </div>
 
@@ -227,7 +228,16 @@ export function RuleEditor({
                 <Label className="text-xs">边缘识别</Label>
                 <span className="text-xs font-mono text-muted-foreground">{softnessPct[0]}%</span>
               </div>
-              <Slider value={softnessPct} onValueChange={setSoftnessPct} min={0} max={100} step={1} />
+              <Slider
+                value={softnessPct}
+                onValueChange={(next) => {
+                  setSoftnessPct(next)
+                  emitDraft(tolerancePct, next)
+                }}
+                min={0}
+                max={100}
+                step={1}
+              />
               <p className="text-[11px] text-muted-foreground">越高边缘越柔和（羽化更明显），越低边缘越“硬”。</p>
             </div>
           </div>

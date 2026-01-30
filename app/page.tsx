@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo, useRef } from "react"
+import { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import { ImageUpload } from "@/components/image-upload"
 import { RulePanel } from "@/components/rule-panel"
 import { ImagePreview } from "@/components/image-preview"
@@ -114,7 +114,6 @@ interface ImageItem {
   id: string
   name?: string
   sizeBytes?: number
-  disableLivePreview?: boolean
   original: string
   processed: string | null
   rules: any[]
@@ -123,10 +122,16 @@ interface ImageItem {
 export default function ColorProcessingTool() {
   const [images, setImages] = useState<ImageItem[]>([])
   const [activeImageIndex, setActiveImageIndex] = useState<number>(0)
+  const activeImageIndexRef = useRef(0)
   const [isPickingColor, setIsPickingColor] = useState(false)
   const [colorTarget, setColorTarget] = useState<1 | 2 | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const [webglImageEl, setWebglImageEl] = useState<HTMLImageElement | null>(null)
+  const galleryBarRef = useRef<HTMLDivElement | null>(null)
+  const [galleryBarHeight, setGalleryBarHeight] = useState(0)
+  const [galleryBarTop, setGalleryBarTop] = useState(0)
+  const [isGalleryBarFixed, setIsGalleryBarFixed] = useState(false)
+  const [isGalleryBarVisible, setIsGalleryBarVisible] = useState(true)
   const webglCanvasRef = useRef<HTMLCanvasElement>(null)
   const { render, setLockMask } = useColorEngine(webglCanvasRef, webglImageEl)
   const [swapDraftRule, setSwapDraftRule] = useState<any | null>(null)
@@ -141,8 +146,73 @@ export default function ColorProcessingTool() {
   const uploadedImage = activeImage?.original || null
   const processedImage = activeImage?.processed || null
   const activeRules = activeImage?.rules || []
-  const isLargeImage = (activeImage?.sizeBytes ?? 0) > 10 * 1024 * 1024
 
+  useEffect(() => {
+    activeImageIndexRef.current = activeImageIndex
+  }, [activeImageIndex])
+
+  useEffect(() => {
+    if (images.length === 0) return
+    // 导入图片后回到顶部，确保上边栏可见
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior })
+    setIsGalleryBarVisible(true)
+  }, [images.length])
+
+  useEffect(() => {
+    const measure = () => {
+      const el = galleryBarRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      setGalleryBarHeight(rect.height)
+      setGalleryBarTop(rect.top + (window.scrollY || window.pageYOffset))
+    }
+    measure()
+    window.addEventListener("resize", measure)
+    return () => window.removeEventListener("resize", measure)
+  }, [])
+
+  useEffect(() => {
+    const onScroll = () => {
+      const scrolled = (window.scrollY || window.pageYOffset) > galleryBarTop
+      setIsGalleryBarFixed(scrolled)
+      if (!scrolled) setIsGalleryBarVisible(true)
+    }
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
+  }, [galleryBarTop])
+
+  useEffect(() => {
+    const threshold = 72
+    const onMove = (e: MouseEvent) => {
+      if (!isGalleryBarFixed) return
+      const shouldShow = e.clientY <= threshold
+      setIsGalleryBarVisible(shouldShow)
+    }
+    window.addEventListener("mousemove", onMove)
+    return () => window.removeEventListener("mousemove", onMove)
+  }, [isGalleryBarFixed])
+
+  const handleSwapDraftChange = useCallback(
+    (idx: number, draft: any | null) => {
+      const currentIndex = activeImageIndexRef.current
+      if (draft) {
+        if (currentIndex !== idx) {
+          setActiveImageIndex(idx)
+          setWebglImageEl(null)
+          lockMaskCacheKeyRef.current = ""
+        }
+        setSwapDraftRule(draft)
+        return
+      }
+
+      // 只允许当前激活图片清空草稿，避免其他编辑器误清空实时预览
+      if (idx === currentIndex) {
+        setSwapDraftRule(null)
+      }
+    },
+    [],
+  )
   // 全局拖拽上传
   const [isGlobalDragging, setIsGlobalDragging] = useState(false)
   const dragCounterRef = useRef(0)
@@ -158,7 +228,6 @@ export default function ColorProcessingTool() {
       id: Math.random().toString(36).substr(2, 9),
       name: file.name,
       sizeBytes: file.size,
-      disableLivePreview: false,
       original: fileToObjectUrl(file),
       processed: null,
       rules: [],
@@ -177,7 +246,6 @@ export default function ColorProcessingTool() {
       id: Math.random().toString(36).substr(2, 9),
       name: file.name,
       sizeBytes: file.size,
-      disableLivePreview: false,
       original: fileToObjectUrl(file),
       processed: null,
       rules: [],
@@ -324,11 +392,6 @@ export default function ColorProcessingTool() {
     let cancelled = false
     let rafId: number | null = null
 
-    // 大图禁用实时预览：只在“添加规则”提交后才渲染一次
-    if (activeImage?.disableLivePreview && swapDraftRule && (swapDraftRule as any).__draft) {
-      return
-    }
-
     // 仅当前操作图片参与实时预览（含草稿规则）
     const effectiveRules = [...activeRules, ...(swapDraftRule ? [swapDraftRule] : [])]
 
@@ -372,12 +435,12 @@ export default function ColorProcessingTool() {
           }
 
           // 性能优化：草稿预览时限制生成输出频率（生成图片文件非常昂贵）
-          const now = typeof performance !== "undefined" ? performance.now() : Date.now()
-          if (isDraftPreview && now - lastPreviewDataUrlAtRef.current < 140) {
-            if (!cancelled) setIsProcessing(false)
-            return
-          }
-          lastPreviewDataUrlAtRef.current = now
+          // const now = typeof performance !== "undefined" ? performance.now() : Date.now()
+          // if (isDraftPreview && now - lastPreviewDataUrlAtRef.current < 140) {
+          //   if (!cancelled) setIsProcessing(false)
+          //   return
+          // }
+          // lastPreviewDataUrlAtRef.current = now
 
           canvasToObjectUrl(webglCanvasRef.current).then((result) => {
           if (!cancelled) {
@@ -731,7 +794,17 @@ export default function ColorProcessingTool() {
         ) : (
           <div className="flex flex-col gap-6">
             {/* Gallery / Thumbnails */}
-            <div className="flex items-center gap-4">
+            {isGalleryBarFixed && <div style={{ height: galleryBarHeight }} />}
+            <div
+              ref={galleryBarRef}
+              className={`flex items-center gap-4 transition-transform duration-200 ${
+                isGalleryBarFixed
+                  ? `fixed top-0 left-0 right-0 z-40 bg-background/95 backdrop-blur border-b border-border ${
+                      isGalleryBarVisible ? "translate-y-0" : "-translate-y-full"
+                    }`
+                  : ""
+              }`}
+            >
               <div className="flex flex-1 gap-4 overflow-x-auto pb-2 scrollbar-hide">
                 {images.map((img, idx) => (
                   <div
@@ -740,6 +813,8 @@ export default function ColorProcessingTool() {
                       setActiveImageIndex(idx)
                       setWebglImageEl(null) // 切换图片时重置 element 触发重新初始化
                       lockMaskCacheKeyRef.current = ""
+                      const row = document.getElementById(`image-row-${idx}`)
+                      row?.scrollIntoView({ behavior: "smooth", block: "start" })
                     }}
                     className={`group relative h-20 w-32 flex-shrink-0 cursor-pointer overflow-hidden rounded-lg border-2 transition-all ${
                       activeImageIndex === idx ? "border-primary ring-2 ring-primary/20" : "border-border hover:border-primary/50"
@@ -805,7 +880,8 @@ export default function ColorProcessingTool() {
               {images.slice(0, 5).map((img, idx) => (
                 <div 
                   key={img.id} 
-                  className={`flex gap-8 items-start border-b border-border/50 pb-12 transition-opacity ${
+                  id={`image-row-${idx}`}
+                  className={`scroll-mt-28 flex gap-8 items-start border-b border-border/50 pb-12 transition-opacity ${
                     isPickingColor && activeImageIndex !== idx ? "opacity-50 grayscale-[0.5]" : "opacity-100"
                   }`}
                   onClick={() => {
@@ -845,15 +921,9 @@ export default function ColorProcessingTool() {
                       rules={img.rules || []}
                       onRulesChange={(next) => updateRulesForImage(idx, next)}
                       onAddRule={(rule) => commitRuleFromImage(idx, rule)}
+                      imageIndex={idx}
                       syncRulesToAll={activeImageIndex === idx ? syncRulesToAll : undefined}
                       onSyncRulesToAllChange={activeImageIndex === idx ? setSyncRulesToAll : undefined}
-                      isLargeImage={(img.sizeBytes ?? 0) > 10 * 1024 * 1024}
-                      disableLivePreview={Boolean(img.disableLivePreview)}
-                      onDisableLivePreviewChange={(disabled) => {
-                        setImages((prev) =>
-                          prev.map((it, i) => (i === idx ? { ...it, disableLivePreview: disabled } : it))
-                        )
-                      }}
                       originalImage={img.original}
                       currentDisplayImage={img.processed || img.original}
                       isPickingColor={isPickingColor && activeImageIndex === idx}
@@ -861,7 +931,7 @@ export default function ColorProcessingTool() {
                 onPickColorMode={handlePickColorMode}
                       setIsPickingColor={setIsPickingColor}
                       setColorTarget={setColorTarget}
-                      onSwapDraftChange={activeImageIndex === idx ? setSwapDraftRule : undefined}
+                      onSwapDraftChange={handleSwapDraftChange}
                     />
                   </div>
                 </div>
